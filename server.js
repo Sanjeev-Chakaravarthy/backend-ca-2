@@ -1,51 +1,68 @@
 const express = require("express");
 const bodyParser = require("body-parser");
+const { randomBytes, scryptSync } = require("crypto");
 
 const app = express();
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 
+app.use(bodyParser.json({ limit: "100kb" }));
 
-app.use(bodyParser.json());
+// Passwords are salted and hashed; never return or log password material.
+const users = [];
 
+function hashPassword(password) {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
 
-const users = [
-  { id: 1, username: "JohnDoe", email: "john@example.com", password: "mypassword123", dob: "1995-06-15" },
-  { id: 2, username: "JaneSmith", email: "jane@example.com", password: "securepass456", dob: "1998-09-22" }
-];
-
+function publicUser(user) {
+  const { passwordHash, ...safeUser } = user;
+  return safeUser;
+}
 
 app.get("/users", (req, res) => {
-  res.status(200).json({ message: "Users retrieved successfully", users });
+  res.status(200).json({
+    message: "Users retrieved successfully",
+    users: users.map(publicUser),
+  });
 });
 
-
 app.post("/signup", (req, res) => {
-  const { username, email, password, dob } = req.body;
+  const { username, email, password, dob } = req.body || {};
 
-
-  if (!username) {
+  if (typeof username !== "string" || !username.trim()) {
     return res.status(400).json({ error: "Username cannot be empty" });
   }
-  if (!email) {
+  if (typeof email !== "string" || !email.trim()) {
     return res.status(400).json({ error: "Email cannot be empty" });
   }
-  if (!password || password.length < 8 || password.length > 16) {
-    return res.status(400).json({
-      error: "Password length should be greater than 8 or less than or equal to 16",
-    });
+  if (users.some((user) => user.email.toLowerCase() === email.trim().toLowerCase())) {
+    return res.status(409).json({ error: "Email is already registered" });
   }
-  if (!dob) {
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: "Password must be between 8 and 128 characters" });
+  }
+  if (typeof dob !== "string" || !dob.trim()) {
     return res.status(400).json({ error: "Date of Birth cannot be empty" });
   }
 
-  const newUser = { id: users.length + 1, username, email, password, dob };
+  const newUser = {
+    id: users.length + 1,
+    username: username.trim(),
+    email: email.trim().toLowerCase(),
+    passwordHash: hashPassword(password),
+    dob: dob.trim(),
+  };
   users.push(newUser);
-  console.log("New user created:", newUser);
+  console.log("New user created:", { id: newUser.id, email: newUser.email });
 
-  res.status(201).json({ message: "Signup successful", user: newUser });
+  return res.status(201).json({
+    message: "Signup successful",
+    user: publicUser(newUser),
+  });
 });
 
-// Start Server
 app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
+  console.log(`Server is running on port ${PORT}`);
 });
